@@ -1,0 +1,7 @@
+{
+  "name": "marko-6",
+  "private": true,
+  "devDependencies": {
+    "marko": "^6.6.0"
+  }
+}

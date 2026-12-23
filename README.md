@@ -50,6 +50,16 @@ or
 yarn add @marko/jest -D
 ```
 
+Browser tests also need `jest-environment-jsdom`, which Jest no longer includes.
+
+## Upgrading from version 6
+
+- Use Node 22.12 or later, Jest 29 or 30, and Marko 5.44 or later, or 6.6 or later. Upgrade `marko` together with `@marko/compiler`, which must be 5.46 or later.
+- If you use `marko-widgets`, upgrade it to 8.1 or later, which needs Marko 5.44.1 and `@marko/compiler` 5.47.
+- Remove Babel options, such as `babelConfig`, from `globals.marko`, along with any other option the compiler says it does not have.
+- Rename `taglib.register` to `taglibs` there, and remove `ignoreUnrecognizedTags`, `taglib.excludeDirs` and `taglib.excludePackages`. To keep a tag out of a test, [mock it](#mocking-a-tag).
+- Remove `resolver` if you copied it from the preset, which no longer has one.
+
 # Examples
 
 **jest.config.js**
@@ -66,16 +76,22 @@ The above is roughly equivalent to:
 const { defaults } = require("jest-config");
 
 module.exports = {
-  // uses a webpack style resolver for older versions of Marko
-  resolver: "...",
+  testEnvironment: "jsdom",
+  // adds the `MessageChannel` that the Tags API needs and jsdom lacks
+  setupFiles: ["@marko/jest/dist/preset/browser/message-channel"],
   // allows for stuff like file watching of `.marko` files
   moduleFileExtensions: defaults.moduleFileExtensions.concat("marko"),
   // preprocesses Marko files.
-  transform: { "\\.marko$": "@marko/jest/transform/browser" },
-  // transforms `.marko` files in node_modules as well
-  transformIgnorePatterns: ["node_modules/.*(?<!\\.marko)$"
+  transform: {
+    "\\.marko$": "@marko/jest/transform/browser",
+    "\\.js$": "babel-jest",
+  },
+  // transforms `.marko` files in node_modules as well, and the styles they import
+  transformIgnorePatterns: ["node_modules/.*(?<!\\.(marko|css))$"],
 };
 ```
+
+If a browser test of the Tags API uses fake timers, call `jest.runOnlyPendingTimers()` before `jest.useRealTimers()`. Otherwise the last update never ends, and later ones in that file are not shown.
 
 ## Customizing the preset
 
@@ -97,7 +113,6 @@ You can also get access to the preset configuration manually by importing `@mark
 ```javascript
 const markoJest = require("@marko/jest/preset/browser/jest-preset");
 module.exports = {
-  resolver: markoJest.resolver,
   transform: markoJest.transform,
   testEnvironment: markoJest.testEnvironment,
   moduleFileExtensions: markoJest.moduleFileExtensions,
@@ -107,8 +122,7 @@ module.exports = {
 
 ## Customizing the Marko compiler
 
-You can override the default [Marko compiler options](https://markojs.com/docs/compiler/#options) by adding a Jest "globals" config with a `marko` property.
-An additional `taglib` property can be set which supports `excludeDirs` and `excludePackages` arrays which will prevent Marko from discovering taglibs in a directory or package respectively. You can also specify a `register` array on this object which will cause a taglib to be registered unconditionally for every template.
+Templates compile with `@marko/compiler/core`, one compiler per Jest `rootDir`, whose `package.json` picks the translator (`marko` or `@marko/runtime-tags`). You can pass that compiler's options (`translator`, `optimize`, `taglibs`…) by adding a Jest "globals" config with a `marko` property. For example, `taglibs` makes a taglib (a package with a `marko.json`, or the path to one) available to every template.
 
 **jest.config.js**
 
@@ -117,15 +131,61 @@ module.exports = {
   preset: "@marko/jest/preset/browser",
   globals: {
     marko: {
-      ignoreUnrecognizedTags: true,
-      taglib: {
-        register: ["@marko/compat-v4"],
-        excludePackages: ["@scope/package-name"],
-      },
+      taglibs: ["@marko/compat-v4"],
     },
   },
 };
 ```
+
+With `jest --watch -i`, restart Jest after you change a tag's `transform.js` or anything it loads, since one process runs every test.
+
+## Mocking a tag
+
+Jest's [manual mocks](https://jestjs.io/docs/manual-mocks) work for templates. Put a stand-in in a `__mocks__` folder beside the tag's template, and mock that template before loading the one that uses the tag. The tag itself must still exist, since Marko looks for it when it compiles the parent.
+
+The tests below use `import`, so they need [a Babel config](https://jestjs.io/docs/getting-started#using-babel).
+
+### Class API
+
+For example, `page.marko` uses `<site-header/>` from `components/site-header.marko`. Put a stand-in at `components/__mocks__/site-header.marko`.
+
+```marko
+<header>Test</header>
+```
+
+In `page.test.js`, enable the mock before loading the page.
+
+```js
+jest.mock("./components/site-header.marko");
+import Page from "./page.marko";
+
+test("renders the test header", async () => {
+  const result = await Page.render({});
+  expect(result.toString()).toContain("<header>Test</header>");
+});
+```
+
+### Tags API
+
+For example, `page.marko` uses `<site-header title="Welcome"/>` from `tags/site-header.marko`, which shows `input.title`. Put a stand-in at `tags/__mocks__/site-header.marko`.
+
+```marko
+<header>Test ${input.title}</header>
+```
+
+In `page.test.js`, enable the mock before mounting the page.
+
+```js
+jest.mock("./tags/site-header.marko");
+import Page from "./page.marko";
+
+test("renders the test header", () => {
+  Page.mount({}, document.body);
+  expect(document.body.innerHTML).toContain("<header>Test Welcome</header>");
+});
+```
+
+The page is compiled for the real tag, so the stand-in must use every input the real tag does. If it skips one, the browser test fails with an error such as `$input_title is not a function`.
 
 ## Test both server & browser
 
@@ -154,7 +214,7 @@ In the above example config, any tests with `*.browser.js` will run in a JSDOM c
 
 ## Using tags from npm
 
-By default Jest will not transform any `.marko` files within your `node_modules` folder. Marko recommends publishing the original source Marko files when publishing to npm. To get around this you can use the [`transformIgnorePatterns`](https://jestjs.io/docs/en/tutorial-react-native#transformignorepatterns-customization) option in Jest and whitelist `.marko` files.
+By default Jest will not transform any files within your `node_modules` folder. Marko recommends publishing the original source Marko files when publishing to npm. To get around this you can use the [`transformIgnorePatterns`](https://jestjs.io/docs/en/tutorial-react-native#transformignorepatterns-customization) option in Jest to allow `.marko` files and the styles they import.
 
 The `@marko/jest/preset/*` helpers set the ignore pattern for you. If you are using the `@marko/jest/transform/*` directly then you will have to do this yourself, like so:
 
@@ -162,8 +222,8 @@ The `@marko/jest/preset/*` helpers set the ignore pattern for you. If you are us
 
 ```javascript
 module.exports = {
-  ...,
-  transformIgnorePatterns: ["node_modules/.*(?<!\\.marko)$"]
+  // ...
+  transformIgnorePatterns: ["node_modules/.*(?<!\\.(marko|css))$"],
 };
 ```
 
@@ -173,18 +233,6 @@ Since jest is uses JSDOM, which has limited support for stylesheets, including s
 
 This plugin will automatically include any Marko dependencies, including style files, if an appropriate jest transform is available.
 To have Marko include a `style.css` file you could add [jest-transform-css](https://github.com/dferber90/jest-transform-css) to your `jest.config.js`.
-
-## Why override the resolver (enhanced-resolve-jest)?
-
-The default jest resolver does actually work fine with Marko when running server side tests, however in the browser they rely on [browser-resolve](https://github.com/shtylman/node-browser-resolve#readme). The browser resolver then relies on a version of [resolve](https://github.com/browserify/resolve) which is over three years old and has had many fixes since. Newer versions of Marko have been updated to avoid these issues, but `@marko/jest` will override the resolver if a version of Marko older than `5.25.12` is used.
-
-On top of the issues from using this outdated module, there are a number of limitations. Below i've outlined some issues and limitations you might come across because of this dependency used by jest, one of which completely stops Marko's browser modules from being resolved correctly, hence the recommendation here.
-
-https://github.com/facebook/jest/issues/7840
-https://github.com/facebook/jest/issues/5356
-https://github.com/facebook/jest/issues/5356
-https://github.com/facebook/jest/issues/4756
-https://github.com/facebook/jest/issues/2702
 
 ## Code of Conduct
 

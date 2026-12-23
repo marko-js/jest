@@ -7,6 +7,7 @@
 
 # NPM
 /node_modules
+/test/marko-6/node_modules
 npm-debug.log
 
 # Build
