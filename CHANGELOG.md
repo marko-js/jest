@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [7.0.0](https://github.com/marko-js/jest/compare/v6.0.1...v7.0.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* Needs Node 22.12 or later, Jest 29 or 30, and Marko 5.44 or
+later, or 6.6 or later. `globals.marko` takes only the options of
+`@marko/compiler/core`: `taglib.register` is now `taglibs`, and
+`ignoreUnrecognizedTags`, `taglib.excludeDirs`, `taglib.excludePackages` and
+Babel options are gone. The preset has no `resolver`. See "Upgrading from
+version 6" in the README.
+
+### Features
+
+* use the Marko compiler's new API ([4ac8a01](https://github.com/marko-js/jest/commit/4ac8a01f7dfac77b6e46008b5713e9f9b11f496f))
+
 ### [6.0.1](https://github.com/marko-js/jest/compare/v6.0.0...v6.0.1) (2026-02-20)
 
 ## [6.0.0](https://github.com/marko-js/jest/compare/v5.2.3...v6.0.0) (2024-06-01)
